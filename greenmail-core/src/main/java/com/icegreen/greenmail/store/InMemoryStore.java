@@ -116,8 +116,11 @@ public class InMemoryStore
     }
 
     private HierarchicalFolder getInboxOrUserRootFolder(HierarchicalFolder folder) {
+        if (folder == null) {
+            return null;
+        }
         final HierarchicalFolder inboxFolder = findParentByName(folder);
-        if (null == inboxFolder) {
+        if (inboxFolder==null) {
             return folder.getParent();
         }
         return inboxFolder.getParent();

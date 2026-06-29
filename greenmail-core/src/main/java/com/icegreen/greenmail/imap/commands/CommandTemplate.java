@@ -5,9 +5,8 @@
  * Original file can be found at http://james.apache.org
  */
 package com.icegreen.greenmail.imap.commands;
-
+import static java.lang.Thread.currentThread;
 import com.icegreen.greenmail.imap.*;
-import static com.icegreen.greenmail.imap.ImapConstants.*;
 import com.icegreen.greenmail.store.FolderException;
 import com.icegreen.greenmail.store.MailFolder;
 import org.slf4j.Logger;

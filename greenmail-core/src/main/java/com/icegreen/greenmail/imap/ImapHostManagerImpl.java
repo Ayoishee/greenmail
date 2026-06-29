@@ -17,7 +17,6 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * An initial implementation of an ImapHost. By default, uses,
  * the {@link com.icegreen.greenmail.store.InMemoryStore} implementation of {@link com.icegreen.greenmail.store.Store}.
- * TODO: Make the underlying store configurable with Phoenix.
  *
  * @author Darrell DeBoer <darrell@apache.org>
  * @version $Revision: 109034 $
@@ -300,7 +299,7 @@ public class ImapHostManagerImpl
     private String getQualifiedMailboxName(GreenMailUser user, String mailboxName) {
         String userNamespace = user.getQualifiedMailboxName();
 
-        if(ImapConstants.INBOX_NAME.equalsIgnoreCase(mailboxName)) {
+        if(INBOX_NAME.equalsIgnoreCase(mailboxName)) {
             return USER_NAMESPACE + HIERARCHY_DELIMITER + userNamespace +
                 HIERARCHY_DELIMITER + INBOX_NAME;
         }

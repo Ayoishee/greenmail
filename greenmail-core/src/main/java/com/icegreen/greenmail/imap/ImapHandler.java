@@ -58,9 +58,9 @@ public class ImapHandler extends AbstractSocketProtocolHandler {
                 userManager,
                 this,
                 socket.getInetAddress().getHostAddress());
-
-            while (!isQuitting() && requestHandler.handleRequest(ins, outs, session)) {
-                // Continue to handle requests
+            boolean continueHandling = !isQuitting();
+            while (continueHandling) {
+                continueHandling = requestHandler.handleRequest(ins, outs, session) && !isQuitting();
             }
         } catch (Exception e) {
             if (!isQuitting()) {

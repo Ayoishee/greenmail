@@ -35,15 +35,12 @@ public class SmtpManager {
         notifyList = Collections.synchronizedList(new ArrayList<>());
     }
 
-
     public String checkSender(SmtpState state, MailAddress sender) {
         //always ok
         return null;
     }
 
     public String checkRecipient(SmtpState state, MailAddress rcpt) {
-        // todo?
-//        MailAddress sender = state.getMessage().getReturnPath();
         return null;
     }
 

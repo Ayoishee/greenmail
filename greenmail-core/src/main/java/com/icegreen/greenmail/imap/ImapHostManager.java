@@ -52,7 +52,6 @@ public interface ImapHostManager {
      * must already exists on this server and the requesting user must have at
      * least lookup rights.
      * <p>
-     * TODO: should default behaviour be to return null?
      *
      * @param user        User making the request.
      * @param mailboxName String name of the target.

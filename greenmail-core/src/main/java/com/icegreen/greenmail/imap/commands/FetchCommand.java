@@ -99,78 +99,27 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         return outputMessage(fetch, storedMessage, mailbox, useUids);
     }
 
-
-    private String outputMessage(FetchRequest fetch, StoredMessage message,
-                                 ImapSessionFolder folder, boolean useUids)
+    private boolean updateSeenFlagIfNeeded(FetchRequest fetch, StoredMessage message,
+                                           ImapSessionFolder folder, boolean useUids)
         throws FolderException {
-        // Check if this fetch will cause the "SEEN" flag to be set on this message
-        // If so, update the flags, and ensure that a flags response is included in the response.
-        boolean ensureFlagsResponse = false;
         if (fetch.isSetSeen() && !message.isSet(Flags.Flag.SEEN)) {
             folder.setFlags(FLAGS_SEEN, true, message.getUid(), folder, useUids);
             message.setFlags(FLAGS_SEEN, true);
-            ensureFlagsResponse = true;
+            return true;
         }
+        return false;
+    }
 
-        StringBuilder response = new StringBuilder();
-
-        // FLAGS response
-        if (fetch.flags || ensureFlagsResponse) {
-            response.append(" FLAGS ");
-            response.append(MessageFlags.format(message.getFlags()));
-        }
-
-        // INTERNALDATE response
-        if (fetch.internalDate) {
-            response.append(" INTERNALDATE \"");
-            // TODO format properly
-            response.append(message.getAttributes().getReceivedDateAsString());
-            response.append('\"');
-        }
-
-        // RFC822.SIZE response
-        if (fetch.size) {
-            response.append(" RFC822.SIZE ");
-            response.append(message.getAttributes().getSize());
-        }
-
-        // ENVELOPE response
-        if (fetch.envelope) {
-            response.append(" ENVELOPE ");
-            response.append(message.getAttributes().getEnvelope());
-        }
-
-        // BODY response
-        if (fetch.body) {
-            response.append(" BODY ");
-            response.append(message.getAttributes().getBodyStructure(false));
-        }
-
-        // BODYSTRUCTURE response
-        if (fetch.bodyStructure) {
-            response.append(" BODYSTRUCTURE ");
-            response.append(message.getAttributes().getBodyStructure(true));
-        }
-
-        // UID response
-        if (fetch.uid) {
-            response.append(" UID ");
-            response.append(message.getUid());
-        }
-
-        // BODY part responses.
-        Collection<BodyFetchElement> elements = fetch.getBodyElements();
-        for (BodyFetchElement fetchElement : elements) {
+    private void appendBodyElements(FetchRequest fetch, StoredMessage message,
+                                    StringBuilder response) throws FolderException {
+        for (BodyFetchElement fetchElement : fetch.getBodyElements()) {
             response.append(SP);
             response.append(fetchElement.getResponseName());
             final Partial partial = fetchElement.getPartial();
             if (null == partial) {
                 response.append(SP);
             }
-
-            // Various mechanisms for returning message body.
             String sectionSpecifier = fetchElement.getParameters();
-
             MimeMessage mimeMessage = message.getMimeMessage();
             try {
                 handleBodyFetch(mimeMessage, sectionSpecifier, partial, response);
@@ -178,13 +127,48 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
                 throw new FolderException(e);
             }
         }
+    }
 
-        if (response.length() > 0) {
-            // Remove the leading " ".
-            return response.substring(1);
-        } else {
-            return "";
+    private String outputMessage(FetchRequest fetch, StoredMessage message,
+                                 ImapSessionFolder folder, boolean useUids)
+        throws FolderException {
+        boolean ensureFlagsResponse = updateSeenFlagIfNeeded(fetch, message, folder, useUids);
+
+        StringBuilder response = new StringBuilder();
+
+        if (fetch.flags || ensureFlagsResponse) {
+            response.append(" FLAGS ");
+            response.append(MessageFlags.format(message.getFlags()));
         }
+        if (fetch.internalDate) {
+            response.append(" INTERNALDATE \"");
+            response.append(message.getAttributes().getReceivedDateAsString());
+            response.append('\"');
+        }
+        if (fetch.size) {
+            response.append(" RFC822.SIZE ");
+            response.append(message.getAttributes().getSize());
+        }
+        if (fetch.envelope) {
+            response.append(" ENVELOPE ");
+            response.append(message.getAttributes().getEnvelope());
+        }
+        if (fetch.body) {
+            response.append(" BODY ");
+            response.append(message.getAttributes().getBodyStructure(false));
+        }
+        if (fetch.bodyStructure) {
+            response.append(" BODYSTRUCTURE ");
+            response.append(message.getAttributes().getBodyStructure(true));
+        }
+        if (fetch.uid) {
+            response.append(" UID ");
+            response.append(message.getUid());
+        }
+
+        appendBodyElements(fetch, message, response);
+
+        return response.length() > 0 ? response.substring(1) : "";
     }
 
     private static byte[] readAllBytes(InputStream inputStream) throws IOException {
@@ -198,6 +182,61 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         return Base64.getEncoder().encode(byteArrayOutputStream.toByteArray());
     }
 
+    private BodyPart resolvePartBySpec(MimeMultipart mp, String spec) throws MessagingException, IOException {
+        BodyPart part = null;
+        int dotIdx = spec.indexOf('.');
+        String pre = dotIdx < 0 ? spec : spec.substring(0, dotIdx);
+
+        while (null != pre && NUMBER_MATCHER.matcher(pre).matches()) {
+            int partNumber = Integer.parseInt(pre) - 1;
+            part = (null == part)
+                ? mp.getBodyPart(partNumber)
+                : ((Multipart) part.getContent()).getBodyPart(partNumber);
+
+            dotIdx = spec.indexOf('.');
+            if (dotIdx > 0) {
+                spec = spec.substring(dotIdx + 1);
+                dotIdx = spec.indexOf('.');
+                pre = dotIdx > 0 ? spec.substring(0, dotIdx) : spec;
+            } else {
+                pre = null;
+            }
+        }
+
+        if (null == part) {
+            throw new IllegalStateException("Got null for " + spec);
+        }
+        return part;
+    }
+
+    private void handleMimeSection(MimeMessage mimeMessage, String sectionSpecifier,
+                                   Partial partial, StringBuilder response)
+        throws IOException, MessagingException {
+        String[] strs = sectionSpecifier.trim().split("\\.");
+        int partNumber = Integer.parseInt(strs[0]) - 1;
+        MimeMultipart mp = (MimeMultipart) mimeMessage.getContent();
+        byte[] bytes = GreenMailUtil.getHeaderAsBytes(mp.getBodyPart(partNumber));
+        bytes = doPartial(partial, bytes, response);
+        addLiteral(bytes, response);
+    }
+
+    private void handleMultipartFetch(MimeMessage mimeMessage, MimeMultipart mp,
+                                      String sectionSpecifier, Partial partial,
+                                      StringBuilder response)
+        throws IOException, MessagingException {
+        BodyPart part = resolvePartBySpec(mp, sectionSpecifier);
+
+        if ("message/rfc822".equalsIgnoreCase(part.getContentType())) {
+            handleBodyFetch((MimeMessage) part.getContent(), sectionSpecifier, partial, response);
+        } else if ("TEXT".equalsIgnoreCase(sectionSpecifier)) {
+            handleBodyFetchForText(mimeMessage, partial, response);
+        } else {
+            byte[] bytes = GreenMailUtil.getBodyAsBytes(part);
+            bytes = doPartial(partial, bytes, response);
+            addLiteral(bytes, response);
+        }
+    }
+
     private void handleBodyFetch(MimeMessage mimeMessage,
                                  String sectionSpecifier,
                                  Partial partial,
@@ -208,30 +247,20 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         }
 
         if (sectionSpecifier.isEmpty()) {
-            // TODO - need to use an InputStream from the response here.
             ByteArrayOutputStream bout = new ByteArrayOutputStream();
             mimeMessage.writeTo(bout);
-            byte[] bytes = bout.toByteArray();
-            bytes = doPartial(partial, bytes, response);
+            byte[] bytes = doPartial(partial, bout.toByteArray(), response);
             addLiteral(bytes, response);
         } else if ("HEADER".equalsIgnoreCase(sectionSpecifier)) {
-            Enumeration<?> inum = mimeMessage.getAllHeaderLines();
-            addHeaders(inum, response, partial);
+            addHeaders(mimeMessage.getAllHeaderLines(), response, partial);
         } else if (sectionSpecifier.startsWith("HEADER.FIELDS.NOT")) {
             String[] excludeNames = extractHeaderList(sectionSpecifier, "HEADER.FIELDS.NOT".length());
-            Enumeration<?> inum = mimeMessage.getNonMatchingHeaderLines(excludeNames);
-            addHeaders(inum, response, partial);
+            addHeaders(mimeMessage.getNonMatchingHeaderLines(excludeNames), response, partial);
         } else if (sectionSpecifier.startsWith("HEADER.FIELDS ")) {
             String[] includeNames = extractHeaderList(sectionSpecifier, "HEADER.FIELDS ".length());
-            Enumeration<?> inum = mimeMessage.getMatchingHeaderLines(includeNames);
-            addHeaders(inum, response, partial);
+            addHeaders(mimeMessage.getMatchingHeaderLines(includeNames), response, partial);
         } else if (sectionSpecifier.endsWith("MIME")) {
-            String[] strs = sectionSpecifier.trim().split("\\.");
-            int partNumber = Integer.parseInt(strs[0]) - 1;
-            MimeMultipart mp = (MimeMultipart) mimeMessage.getContent();
-            byte[] bytes = GreenMailUtil.getHeaderAsBytes(mp.getBodyPart(partNumber));
-            bytes = doPartial(partial, bytes, response);
-            addLiteral(bytes, response);
+            handleMimeSection(mimeMessage, sectionSpecifier, partial, response);
         } else if ("TEXT".equalsIgnoreCase(sectionSpecifier)) {
             handleBodyFetchForText(mimeMessage, partial, response);
         } else {
@@ -239,55 +268,10 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             if (content instanceof String) {
                 handleBodyFetchForText(mimeMessage, partial, response);
             } else if (content instanceof InputStream) {
-                byte[] bytes = readAllBytes((InputStream) content);
-                bytes = doPartial(partial, bytes, response);
+                byte[] bytes = doPartial(partial, readAllBytes((InputStream) content), response);
                 addLiteral(bytes, response);
             } else {
-                MimeMultipart mp = (MimeMultipart) content;
-                BodyPart part = null;
-
-                // Find part by number spec, eg "1" or "2.1" or "4.3.1" ...
-                String spec = sectionSpecifier;
-
-                int dotIdx = spec.indexOf('.');
-                String pre = dotIdx < 0 ? spec : spec.substring(0, dotIdx);
-                while (null != pre && NUMBER_MATCHER.matcher(pre).matches()) {
-                    int partNumber = Integer.parseInt(pre) - 1;
-                    if (null == part) {
-                        part = mp.getBodyPart(partNumber);
-                    } else {
-                        // Content must be multipart
-                        part = ((Multipart) part.getContent()).getBodyPart(partNumber);
-                    }
-
-                    dotIdx = spec.indexOf('.');
-                    if (dotIdx > 0) { // Another sub part index?
-                        spec = spec.substring(dotIdx + 1);
-                        dotIdx = spec.indexOf('.');
-                        if (dotIdx > 0) {
-                            pre = spec.substring(0, dotIdx);
-                        } else {
-                            pre = spec;
-                        }
-                    } else {
-                        pre = null;
-                    }
-                }
-
-                if (null == part) {
-                    throw new IllegalStateException("Got null for " + sectionSpecifier);
-                }
-
-                // A bit optimistic to only cover theses cases ... TODO
-                if ("message/rfc822".equalsIgnoreCase(part.getContentType())) {
-                    handleBodyFetch((MimeMessage) part.getContent(), spec, partial, response);
-                } else if ("TEXT".equalsIgnoreCase(spec)) {
-                    handleBodyFetchForText(mimeMessage, partial, response);
-                } else {
-                    byte[] bytes = GreenMailUtil.getBodyAsBytes(part);
-                    bytes = doPartial(partial, bytes, response);
-                    addLiteral(bytes, response);
-                }
+                handleMultipartFetch(mimeMessage, (MimeMultipart) content, sectionSpecifier, partial, response);
             }
         }
     }
@@ -348,16 +332,14 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
     private void addHeaders(Enumeration<?> inum, StringBuilder response, Partial partial) {
         StringBuilder buf = new StringBuilder();
 
-        int count = 0;
         while (inum.hasMoreElements()) {
             String line = (String) inum.nextElement();
-            count += line.length() + 2;
             buf.append(line).append("\r\n");
         }
 
         if (null != partial) {
             final String partialContent = buf.toString();
-            int len = partial.computeLength(partialContent.length()); // TODO : Charset?
+            int len = partial.computeLength(partialContent.length());
             int start = partial.computeStart(partialContent.length());
 
             response.append('<').append(partial.start).append('>');
@@ -369,7 +351,7 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             response.append(partialContent, start, start + len);
         } else {
             response.append("{");
-            response.append(count);
+            response.append(buf.length());
             response.append('}');
             response.append("\r\n");
 
@@ -515,7 +497,6 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             }
             return next;
         }
-
     }
 
     private static class FetchRequest {
@@ -557,9 +538,8 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
         int computeLength(final int contentSize) {
             final int effectiveStart = computeStart(contentSize);
             if (size > 0) {
-                return Math.min(size, contentSize - effectiveStart); // Only up to max available bytes
+                return Math.min(size, contentSize - effectiveStart);
             } else {
-                // Remaining bytes starting at the origin octet
                 return contentSize - effectiveStart;
             }
         }
@@ -603,5 +583,4 @@ class FetchCommand extends SelectedStateCommand implements UidEnabledCommand {
             return partial;
         }
     }
-
 }

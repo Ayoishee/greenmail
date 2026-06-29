@@ -15,6 +15,7 @@ import java.util.*;
  */
 public class ListBasedStoredMessageCollection implements StoredMessageCollection {
     private final List<StoredMessage> mailMessages = Collections.synchronizedList(new ArrayList<>());
+    private final Object listenersLock = new Object(); // dedicated lock
 
     @Override
     public int size() {
@@ -26,19 +27,33 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
         mailMessages.add(storedMessage);
     }
 
-    @Override
-    public StoredMessage remove(long uid) {
-        synchronized (mailMessages) {
-            for (int i = 0; i < mailMessages.size(); i++) {
-                StoredMessage message = mailMessages.get(i);
-                if (message.getUid() == uid) {
-                    mailMessages.remove(i);
-                    return message;
-                }
+//    @Override
+//    public StoredMessage remove(long uid) {
+//        synchronized (mailMessages) {
+//            for (int i = 0; i < mailMessages.size(); i++) {
+//                StoredMessage message = mailMessages.get(i);
+//                if (message.getUid() == uid) {
+//                    mailMessages.remove(i);
+//                    return message;
+//                }
+//            }
+//        }
+//        throw new IllegalArgumentException("No message for uid " + uid + " exists");
+//    }
+@Override
+public StoredMessage remove(long uid) {
+    synchronized (mailMessages) {
+        Iterator<StoredMessage> it = mailMessages.iterator();
+        while (it.hasNext()) {
+            StoredMessage message = it.next();
+            if (message.getUid() == uid) {
+                it.remove();
+                return message;
             }
         }
-        throw new IllegalArgumentException("No message for uid " + uid + " exists");
     }
+    throw new IllegalArgumentException("No message for uid " + uid + " exists");
+}
 
     @Override
     public void clear() {
@@ -46,8 +61,7 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
     }
 
     private void expungeMessage(int msn, Collection<FolderListener> mailboxListeners) {
-        // Notify all the listeners of the pending delete
-        synchronized (mailboxListeners) {
+        synchronized (listenersLock) { // Compliant — stable, final lock
             deleteMessage(msn);
             for (FolderListener expungeListener : mailboxListeners) {
                 expungeListener.expunged(msn);
@@ -88,7 +102,6 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
     @Override
     public List<StoredMessage> getMessages(MsgRangeFilter range) {
         List<StoredMessage> ret = new ArrayList<>();
-
         synchronized (mailMessages) {
             for (int i = 0; i < mailMessages.size(); i++) {
                 if (range.includes(i + 1)) {
@@ -96,7 +109,6 @@ public class ListBasedStoredMessageCollection implements StoredMessageCollection
                 }
             }
         }
-
         return ret;
     }
 

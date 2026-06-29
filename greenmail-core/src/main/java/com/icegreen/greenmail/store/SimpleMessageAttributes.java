@@ -48,8 +48,6 @@ public class SimpleMessageAttributes
     private int uid;
     private int messageSequenceNumber;
     private Date receivedDate;
-    private String bodyStructure;
-    private String envelope;
     private int size;
     private int lineCount;
     public MailMessageAttributes[] parts;

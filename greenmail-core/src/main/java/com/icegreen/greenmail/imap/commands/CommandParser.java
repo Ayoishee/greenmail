@@ -529,11 +529,11 @@ public class CommandParser {
         // list-wildcards  = "%" / "*"
         // resp-specials   = "]"
         return next == '(' || next == ')' || next == '{'
-            || next == ' '                    // SP
-            || (next <= 0x1F || next == 0x7F) // CTL
+            || next == ' '                   // SP
+            || next <= 0x1F || next == 0x7F  // CTL
             || isListWildcard(next)
             || isQuotedSpecial(next)
-            || next == ']'                    // resp-specials
+            || next == ']'                   // resp-specials
             ;
     }
 

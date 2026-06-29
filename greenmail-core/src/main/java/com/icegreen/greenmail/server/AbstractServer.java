@@ -78,23 +78,31 @@ public abstract class AbstractServer extends Thread implements Service {
         } else {
             socket = new ServerSocket(); // NOSONAR
         }
+
         socket.setReuseAddress(true); // Try to fix TIME_WAIT on Linux when quickly starting/stopping server
+
+        boolean success = false;
         try {
             socket.bind(new InetSocketAddress(bindTo, setup.getPort()));
+
+            // Port gets dynamically allocated if 0, so need to wait till after bind
+            setup = setup.port(socket.getLocalPort());
+            setName(setup.getProtocol() + ':' + setup.getBindAddress() + ':' + setup.getPort());
+
+            success = true;
+            return socket;
         } catch (IOException ex) {
-            try {
-                socket.close(); // Do close if bind failed!
-            } catch (IOException nested) {
-                log.trace("Ignoring attempt to close connection", nested);
-            }
+            log.trace("Ignoring attempt to close connection", ex);
             throw ex;
+        } finally {
+            if (!success) {
+                try {
+                    socket.close();
+                } catch (IOException nested) {
+                    log.trace("Ignoring attempt to close connection", nested);
+                }
+            }
         }
-
-        // Port gets dynamically allocated if 0, so need to wait till after bind
-        setup = setup.port(socket.getLocalPort());
-        setName(setup.getProtocol() + ':' + setup.getBindAddress() + ':' + setup.getPort());
-
-        return socket;
     }
 
     @Override
@@ -238,12 +246,16 @@ public abstract class AbstractServer extends Thread implements Service {
         return getName();
     }
 
+
     @Override
     public boolean waitTillRunning(long timeoutInMs) throws InterruptedException {
-        startupMonitor.await(timeoutInMs, TimeUnit.MILLISECONDS);
+        boolean completed = startupMonitor.await(timeoutInMs, TimeUnit.MILLISECONDS);
+        if (!completed) {
+            log.debug("Timed out after {}ms waiting for {} to start", timeoutInMs, getName());
+            return false;
+        }
         return isRunning();
     }
-
     @Override
     public boolean isRunning() {
         return running;
@@ -290,7 +302,7 @@ public abstract class AbstractServer extends Thread implements Service {
             //it's possible that the thread exits between the lines keepRunning=false and interrupt above
             log.warn("Got interrupted while stopping {}", this, e);
 
-            Thread.currentThread().interrupt();
+            currentThread().interrupt();
         }
     }
 
@@ -352,4 +364,5 @@ public abstract class AbstractServer extends Thread implements Service {
     public Store createStore() throws NoSuchProviderException {
         return createSession().getStore(getProtocol());
     }
+
 }

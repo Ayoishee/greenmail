@@ -169,7 +169,7 @@ public abstract class SearchTermBuilder {
         return new SearchTermBuilder() {
             @Override
             public SearchTerm build() {
-                return new SizeTerm(searchTerm, SearchTermBuilder.parseInteger(getParameters()));
+                return new SizeTerm(searchTerm, parseInteger(getParameters()));
             }
         };
     }
@@ -335,7 +335,7 @@ public abstract class SearchTermBuilder {
 
     private static SearchTerm createFlagSearchTerm(String flagName, boolean value) {
         Flags.Flag flag = toFlag(flagName);
-        Flags flags = new jakarta.mail.Flags();
+        Flags flags = new Flags();
         if (null == flag) { // user flags
             flags.add(flagName);
         } else {
@@ -364,28 +364,28 @@ public abstract class SearchTermBuilder {
         };
     }
 
-    private static jakarta.mail.Flags.Flag toFlag(String flagValue) {
+    private static Flags.Flag toFlag(String flagValue) {
         if (flagValue == null || flagValue.trim().isEmpty()) {
             throw new IllegalArgumentException("Can not convert empty string to mail flag");
         }
         String flag = flagValue.trim().toUpperCase();
         if ("ANSWERED".equals(flag)) {
-            return jakarta.mail.Flags.Flag.ANSWERED;
+            return Flags.Flag.ANSWERED;
         }
         if ("DELETED".equals(flag)) {
-            return jakarta.mail.Flags.Flag.DELETED;
+            return Flags.Flag.DELETED;
         }
         if ("DRAFT".equals(flag)) {
-            return jakarta.mail.Flags.Flag.DRAFT;
+            return Flags.Flag.DRAFT;
         }
         if ("FLAGGED".equals(flag)) {
-            return jakarta.mail.Flags.Flag.FLAGGED;
+            return Flags.Flag.FLAGGED;
         }
         if ("RECENT".equals(flag)) {
-            return jakarta.mail.Flags.Flag.RECENT;
+            return Flags.Flag.RECENT;
         }
         if ("SEEN".equals(flag)) {
-            return jakarta.mail.Flags.Flag.SEEN;
+            return Flags.Flag.SEEN;
         }
         return null;
     }
